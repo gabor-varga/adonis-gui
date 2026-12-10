@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of
+# the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "adonis-gui"
+version = "0.1.0.dev0"
+description = "A web GUI for ADONIS, the launch and entry trajectory simulator of midas: edit, propagate, optimise and plot"
+readme = "README.md"
+license = "MPL-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Gabor Varga" }]
+requires-python = ">=3.11"
+dependencies = [
+    # ADONIS with PostProcessor.sample, Simulator.problem_parameters and Simulator.optimise(progress=)
+    "esa_midas >= 1.9",
+    "esa_godot >= 1.22",
+    "nicegui >= 4.1",
+    "plotly >= 6",
+    "numpy >= 1.26",
+    "pydantic >= 2.11",
+    "annotated-types >= 0.6",
+    "ruamel.yaml >= 0.18",
+]
+keywords = ["trajectory", "launch", "entry", "optimisation", "mission analysis", "GUI"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Astronomy",
+]
+
+[project.scripts]
+adonis-gui = "adonis_gui:main"
+
+[project.urls]
+Source = "https://github.com/gabor-varga/adonis-gui"
+
+[dependency-groups]
+dev = ["pytest >= 8", "ruff >= 0.8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "D"]
+# Docstrings describe ("Returns the ..."), as those of midas do
+ignore = ["D401"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.ruff.lint.isort]
+known-first-party = ["adonis_gui"]

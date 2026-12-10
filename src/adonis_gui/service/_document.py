@@ -1,0 +1,321 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
+# copy of the MPL was not distributed with this file, You can obtain one at
+# https://mozilla.org/MPL/2.0/.
+"""The document an editor works on: the YAML data of a Simulator configuration.
+
+The document is the plain data of the YAML file (mappings, lists, strings and numbers), edited in
+place, so that it keeps the form the user gave each value in. :func:`validate` checks it with
+:class:`~midas.design.adonis.config.SimulatorConfig` and reports every problem at its path in the
+document.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+import midas.design.adonis
+from midas.design.adonis.config import SimulatorConfig
+from pydantic import ValidationError
+from ruamel.yaml import YAML
+from ruamel.yaml.representer import SafeRepresenter
+
+__all__ = [
+    "DocPath",
+    "Issue",
+    "YamlError",
+    "defined_names",
+    "delete_at",
+    "dump_yaml",
+    "examples",
+    "format_path",
+    "get_at",
+    "load_yaml",
+    "set_at",
+    "validate",
+]
+
+
+class _Representer(SafeRepresenter):
+    """YAML representer writing lists of scalars inline (``[main]``, ``[10 s, 70 s]``)."""
+
+    def represent_list(self, data: list):
+        """Represents a list, inline if it holds scalars only."""
+        scalars = all(isinstance(x, (str, int, float, bool)) or x is None for x in data)
+        return self.represent_sequence("tag:yaml.org,2002:seq", data, flow_style=scalars or None)
+
+
+_Representer.add_representer(list, _Representer.represent_list)
+
+
+def _yaml() -> YAML:
+    """Creates the YAML reader and writer of a document.
+
+    It writes in the layout of :meth:`~midas.design.adonis.config.SimulatorConfig.to_yaml_string`:
+    the keys in their order, lists of scalars inline and block sequences indented below their key.
+    """
+    yaml = YAML(typ="safe", pure=True)
+    yaml.Representer = _Representer
+    yaml.sort_base_mapping_type_on_output = False
+    yaml.default_flow_style = False
+    yaml.allow_unicode = True
+    yaml.width = 100
+    yaml.indent(mapping=2, sequence=4, offset=2)
+    return yaml
+
+
+DocPath = Tuple[Union[str, int], ...]
+"""The path of a value in the document, e.g. ``("flight_phases", 0, "config", "name")``."""
+
+
+@dataclass(frozen=True)
+class Issue:
+    """A problem of a document.
+
+    Attributes
+    ----------
+    path : DocPath
+        Path of the value the problem is about, ``()`` for the document as a whole.
+    message : str
+        Description of the problem.
+    line : int | None
+        Line of the YAML text, for a document that could not be read.
+    """
+
+    path: DocPath
+    message: str
+    line: Optional[int] = None
+
+
+class YamlError(ValueError):
+    """The YAML text of a configuration cannot be read.
+
+    Attributes
+    ----------
+    line : int | None
+        Line of the problem, from 1, None if unknown.
+    """
+
+    def __init__(self, message: str, line: Optional[int] = None):
+        """Initializes the error with its message and line."""
+        super().__init__(message)
+        self.line = line
+
+
+def load_yaml(text: str) -> Dict[str, Any]:
+    """Reads the YAML text of a configuration.
+
+    Parameters
+    ----------
+    text : str
+        YAML text.
+
+    Returns
+    -------
+    Dict[str, Any]
+        The document, an empty one for an empty text.
+
+    Raises
+    ------
+    :class:`YamlError`
+        If the text is not YAML or not a mapping.
+    """
+    try:
+        data = _yaml().load(text)
+    except Exception as e:  # ruamel raises several types, all with a problem mark
+        mark = getattr(e, "problem_mark", None) or getattr(e, "context_mark", None)
+        line = mark.line + 1 if mark is not None else None
+        problem = getattr(e, "problem", None) or str(e)
+        raise YamlError(
+            f"Not valid YAML{f' (line {line})' if line else ''}: {problem}", line
+        ) from None
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise YamlError("A configuration must be a mapping of sections (environment, vehicle, ...)")
+    return data
+
+
+def dump_yaml(data: Dict[str, Any]) -> str:
+    """Writes a document as YAML text, as :meth:`SimulatorConfig.to_yaml_string` does."""
+    import io
+
+    stream = io.StringIO()
+    _yaml().dump(data, stream)
+    return stream.getvalue()
+
+
+def get_at(data: Any, path: DocPath, default: Any = None) -> Any:
+    """Returns the value at a path of a document, ``default`` if there is none."""
+    node = data
+    for key in path:
+        try:
+            node = node[key]
+        except (KeyError, IndexError, TypeError):
+            return default
+    return node
+
+
+def set_at(data: Any, path: DocPath, value: Any) -> None:
+    """Sets the value at a path of a document, creating the mappings on the way.
+
+    Raises
+    ------
+    KeyError
+        If the path is empty or goes through a value that is not a mapping or a list.
+    """
+    if not path:
+        raise KeyError("Cannot set the document itself")
+    node = data
+    for key, next_key in zip(path[:-1], path[1:], strict=True):
+        if isinstance(node, dict):
+            if not isinstance(node.get(key), (dict, list)):
+                node[key] = [] if isinstance(next_key, int) else {}
+            node = node[key]
+        elif isinstance(node, list) and isinstance(key, int):
+            node = node[key]
+        else:
+            raise KeyError(f"Cannot set {format_path(path)}: {key!r} is not in a mapping or list")
+    node[path[-1]] = value
+
+
+def delete_at(data: Any, path: DocPath) -> None:
+    """Removes the value at a path of a document, if there is one."""
+    parent = get_at(data, path[:-1])
+    if isinstance(parent, dict):
+        parent.pop(path[-1], None)
+    elif isinstance(parent, list) and isinstance(path[-1], int) and path[-1] < len(parent):
+        del parent[path[-1]]
+
+
+def format_path(path: DocPath) -> str:
+    """Returns a path as in YAML error messages, e.g. ``flight_phases[0].config.name``."""
+    text = ""
+    for key in path:
+        text += f"[{key}]" if isinstance(key, int) else (f".{key}" if text else str(key))
+    return text
+
+
+def _is_envelope(node: Any) -> bool:
+    """True for the ``type`` + ``config`` envelope of a configuration family."""
+    return isinstance(node, dict) and "type" in node and set(node) <= {"type", "config"}
+
+
+# Keys of pydantic error locations that name a member of a union, not a key of the document
+_UNION_TAG = re.compile(r"^(str|int|float|bool|list|dict|tuple|none)$|\[|^[A-Z]")
+
+
+def _document_path(data: Any, loc: Tuple[Union[str, int], ...]) -> DocPath:
+    """Returns the document path of a location of the configuration models.
+
+    The models leave out the ``config`` level of the envelopes, and union members add tags.
+    """
+    path: List[Union[str, int]] = []
+    node = data
+    for key in loc:
+        if isinstance(key, str) and _UNION_TAG.search(key):
+            if not (isinstance(node, dict) and key in node):
+                continue
+        while _is_envelope(node) and key not in ("type", "config"):
+            path.append("config")
+            node = node.get("config")
+        path.append(key)
+        node = get_at(node, (key,))
+    return tuple(path)
+
+
+_MODEL_PATH = re.compile(r"(\w+)|\[(\d+)\]")
+
+
+def _parse_model_path(text: str) -> Tuple[Union[str, int], ...]:
+    """Returns the location of a model path of ``validate_references``, e.g. ``a.b[0].c``."""
+    return tuple(int(index) if index else name for name, index in _MODEL_PATH.findall(text))
+
+
+_PREFIX = re.compile(r"^(Value error|Assertion failed), ")
+
+
+def _issues(data: Dict[str, Any], error: ValidationError) -> List[Issue]:
+    issues = []
+    for item in error.errors():
+        if item["type"] == "string_type" and isinstance(item.get("input"), (dict, list)):
+            # The name of a union of a name and a model given inline, which is clearly not meant
+            continue
+        message = _PREFIX.sub("", item["msg"])
+        if message.startswith("Invalid references:"):
+            # One error with a line '<model path>: <message>' for every invalid reference
+            for line in message.splitlines()[1:]:
+                where, _, what = line.partition(": ")
+                loc = tuple(item["loc"]) + _parse_model_path(where)
+                issues.append(Issue(_document_path(data, loc), what))
+            continue
+        issues.append(Issue(_document_path(data, tuple(item["loc"])), message))
+    return issues
+
+
+def validate(data: Dict[str, Any]) -> List[Issue]:
+    """Validates a document.
+
+    Parameters
+    ----------
+    data : Dict[str, Any]
+        The document, which is not changed.
+
+    Returns
+    -------
+    List[:class:`Issue`]
+        The problems of the document at their paths, empty for a valid configuration.
+    """
+    try:
+        SimulatorConfig.from_dict(copy.deepcopy(data))
+    except ValidationError as e:
+        return _issues(data, e)
+    except (ValueError, TypeError, KeyError) as e:
+        return [Issue((), str(e))]
+    return []
+
+
+def defined_names(data: Dict[str, Any]) -> Dict[str, List[str]]:
+    r"""Returns the names a document defines, which references can name.
+
+    Parameters
+    ----------
+    data : Dict[str, Any]
+        The document.
+
+    Returns
+    -------
+    Dict[str, List[str]]
+        The names of the ``"stage"``\\ s of the vehicle, of the ``"aerodynamic_model"``\\ s and
+        of the ``"flight_phase"``\\ s, in their order.
+    """
+
+    def names(items) -> List[str]:
+        return [
+            str(get_at(item, ("config", "name")) or get_at(item, ("name",)) or "") for item in items
+        ]
+
+    stages = get_at(data, ("vehicle", "stages")) or []
+    phases = get_at(data, ("flight_phases",)) or []
+    models = get_at(data, ("aerodynamic_models",)) or {}
+    return {
+        "stage": [
+            str(get_at(stage, ("name",)) or "") for stage in stages if isinstance(stage, dict)
+        ],
+        "aerodynamic_model": [str(name) for name in models] if isinstance(models, dict) else [],
+        "flight_phase": names(phase for phase in phases if isinstance(phase, dict)),
+    }
+
+
+def examples() -> Dict[str, Path]:
+    """Returns the example configurations of ADONIS by name, e.g. ``"ascent"``.
+
+    They are the test configurations that come with :mod:`midas.design.adonis`, none if the
+    installed midas has none.
+    """
+    folder = Path(midas.design.adonis.__file__).resolve().parent / "tests" / "config"
+    return {path.stem: path for path in sorted(folder.glob("*.yml"))}

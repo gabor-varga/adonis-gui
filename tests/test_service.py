@@ -1,0 +1,375 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
+# copy of the MPL was not distributed with this file, You can obtain one at
+# https://mozilla.org/MPL/2.0/.
+"""Test module for the service layer of the ADONIS GUI."""
+
+import copy
+import ctypes
+import multiprocessing
+import tempfile
+import time
+import unittest
+
+from midas.design.adonis import config
+
+from adonis_gui import service
+from adonis_gui.service import FieldKind, JobStatus
+from adonis_gui.service._worker import _OutputCapture, readable_path
+
+
+def example(name: str) -> dict:
+    """Returns an example configuration as plain data."""
+    return service.load_yaml(service.examples()[name].read_text())
+
+
+def spec(model, name: str) -> service.FieldSpec:
+    """Returns the description of a field of a model."""
+    return next(s for s in service.describe(model) if s.name == name)
+
+
+def _write_holding_the_gil(queue, lines: int):
+    """Writes lines to the standard output from C while holding the GIL, as GODOT does."""
+    events = []
+    capture = _OutputCapture(lambda event, data: events.append(data))
+    capture.start()
+    libc = ctypes.PyDLL(None)  # a PyDLL keeps the GIL during its calls
+    line = b"x" * 99 + b"\n"
+    for _ in range(lines):
+        libc.write(1, line, len(line))
+    capture.stop()
+    queue.put(len(events))
+
+
+class DescribeTest(unittest.TestCase):
+    """The descriptions of the configuration models."""
+
+    def test_top_level(self):
+        """The top level of the configuration: sections, families, lists and data."""
+        specs = {s.name: s for s in service.describe(config.SimulatorConfig)}
+        self.assertEqual(
+            [
+                "environment",
+                "vehicle",
+                "aerodynamic_models",
+                "initial",
+                "target",
+                "flight_phases",
+                "optimiser",
+            ],
+            list(specs),
+        )
+        self.assertEqual(FieldKind.MODEL, specs["environment"].kind)
+        self.assertEqual(FieldKind.FAMILY, specs["initial"].kind)
+        self.assertTrue(specs["initial"].required)
+        self.assertFalse(specs["target"].required)
+        self.assertEqual(FieldKind.LIST, specs["flight_phases"].kind)
+        self.assertEqual(FieldKind.FAMILY, specs["flight_phases"].item.kind)
+        self.assertEqual(FieldKind.MAPPING, specs["aerodynamic_models"].kind)
+        self.assertEqual(FieldKind.DATA, specs["optimiser"].kind)
+
+    def test_fields(self):
+        """Quantities with their dimension, families, references and parameters."""
+        stage = spec(config.VehicleConfig, "stages").item.model
+        dry_mass = spec(stage, "dry_mass")
+        self.assertEqual(FieldKind.QUANTITY, dry_mass.kind)
+        self.assertEqual("kg", dry_mass.dimension.unit)
+        self.assertEqual("Dry mass", dry_mass.title)
+        self.assertIsNone(dry_mass.dimension.check("100 kg"))
+        self.assertIsNotNone(dry_mass.dimension.check("100 s"))
+
+        root = spec(config.SimulatorConfig, "flight_phases").item.model
+        self.assertEqual(["Coast", "Event", "Powered"], service.family_types(root))
+        powered = service.lookup_type(root, "Powered")
+        stages = spec(powered, "active_stages")
+        self.assertEqual(FieldKind.LIST, stages.kind)
+        self.assertEqual(FieldKind.REFERENCE, stages.item.kind)
+        self.assertEqual("stage", stages.item.reference)
+        aerodynamic_model = spec(powered, "aerodynamic_model")
+        self.assertEqual(FieldKind.REFERENCE, aerodynamic_model.kind)
+        self.assertEqual("aerodynamic_model", aerodynamic_model.reference)
+        self.assertIs(config.AerodynamicModelConfig, aerodynamic_model.model)
+
+        delta_time = service.lookup_type(spec(powered, "stop_condition").model, "DeltaTime")
+        self.assertEqual(FieldKind.PARAMETER, spec(delta_time, "dt").kind)
+
+    def test_help_and_defaults(self):
+        """Help on a model and the data of new models and families."""
+        root = spec(config.SimulatorConfig, "flight_phases").item.model
+        powered = service.lookup_type(root, "Powered")
+        info = service.model_help(powered)
+        self.assertTrue(info.summary)
+        data = service.default_model_data(powered)
+        self.assertEqual({"type": "Vertical"}, {"type": data["steering_law"]["type"]})
+        self.assertEqual("DeltaTime", data["stop_condition"]["type"])
+        new = service.default_data(spec(config.SimulatorConfig, "initial"))
+        self.assertEqual("Surface", new["type"])
+        self.assertEqual("Earth", new["config"]["body"])
+
+
+class DocumentTest(unittest.TestCase):
+    """Reading, changing and validating documents."""
+
+    def test_yaml(self):
+        """YAML text to data and back, with the line of a syntax error."""
+        data = example("ascent")
+        self.assertEqual(data, service.load_yaml(service.dump_yaml(data)))
+        # In the layout midas writes
+        simulator_config = config.SimulatorConfig.from_dict(data)
+        self.assertEqual(
+            simulator_config.to_yaml_string(), service.dump_yaml(simulator_config.to_dict())
+        )
+        with self.assertRaises(service.YamlError) as context:
+            service.load_yaml("a: [\nb: 1")
+        self.assertEqual(2, context.exception.line)
+        with self.assertRaises(service.YamlError):
+            service.load_yaml("- a list")
+
+    def test_paths(self):
+        """Values at paths of a document are read, set and removed."""
+        data = {}
+        service.set_at(data, ("vehicle", "stages"), [{"name": "a"}])
+        service.set_at(data, ("vehicle", "stages", 0, "fuel"), "10 kg")
+        self.assertEqual("10 kg", service.get_at(data, ("vehicle", "stages", 0, "fuel")))
+        self.assertEqual("x", service.get_at(data, ("vehicle", "stages", 3), "x"))
+        service.delete_at(data, ("vehicle", "stages", 0, "fuel"))
+        self.assertEqual({"vehicle": {"stages": [{"name": "a"}]}}, data)
+        self.assertEqual(
+            "vehicle.stages[0].name", service.format_path(("vehicle", "stages", 0, "name"))
+        )
+
+    def test_examples_are_valid(self):
+        """The examples are valid."""
+        self.assertEqual(
+            ["ascent", "ascent_boosters", "ascent_jettison", "mars_entry", "mars_landing"],
+            list(service.examples()),
+        )
+        for name in service.examples():
+            with self.subTest(name):
+                self.assertEqual([], service.validate(example(name)))
+
+    def test_issues(self):
+        """The problems of a document are at the paths of their values."""
+
+        def issues(change):
+            data = example("ascent")
+            change(data)
+            return [(issue.path, issue.message) for issue in service.validate(data)]
+
+        found = issues(lambda d: d["vehicle"]["stages"][0].update(dry_mass="100 kgg"))
+        self.assertEqual([("vehicle", "stages", 0, "dry_mass")], [path for path, _ in found])
+
+        found = issues(lambda d: d["initial"]["config"].pop("lon"))
+        self.assertEqual([(("initial", "config", "lon"), "Field required")], found)
+
+        found = issues(lambda d: d["flight_phases"][0].update(type="Foo"))
+        self.assertEqual([("flight_phases", 0)], [path for path, _ in found])
+        self.assertIn("Available types: Coast, Event, Powered", found[0][1])
+
+        found = issues(lambda d: d["flight_phases"][0]["config"].update(active_stages=["nope"]))
+        self.assertEqual([("flight_phases", 0)], [path for path, _ in found])
+        self.assertIn("Unknown stage 'nope'", found[0][1])
+
+        dt = "100 s @ [10 m, 100 s] | 100 s"
+        found = issues(
+            lambda d: d["flight_phases"][2]["config"]["stop_condition"]["config"].update(dt=dt)
+        )
+        self.assertEqual(
+            [("flight_phases", 2, "config", "stop_condition", "config", "dt")],
+            [p for p, _ in found],
+        )
+
+    def test_names(self):
+        """The names a document defines, which references name."""
+        names = service.defined_names(example("mars_landing"))
+        self.assertEqual(["shell"], names["stage"])
+        self.assertEqual(["capsule", "parachute"], names["aerodynamic_model"])
+        self.assertEqual(["entry", "descent"], names["flight_phase"])
+
+    def test_readable_path(self):
+        """Paths with the names of phases and stages."""
+        data = example("ascent")
+        path = ("flight_phases", 2, "config", "steering_law", "config", "turn_rate")
+        self.assertEqual("turn1 › steering law › turn rate", readable_path(data, path))
+        self.assertEqual(
+            "vehicle › main › fuel", readable_path(data, ("vehicle", "stages", 0, "fuel"))
+        )
+        self.assertEqual("target › sma", readable_path(data, ("target", "config", "sma")))
+
+
+class ParameterTest(unittest.TestCase):
+    """The parts of parameters and their YAML forms."""
+
+    def test_forms(self):
+        """Parameters as scalars, shorthands and mappings, and back."""
+        parts = service.parameter_parts("70 s @ [10 s, 70 s] | 100 s")
+        self.assertEqual(
+            service.ParameterParts("70 s", True, "10 s", "70 s", "100 s", "shorthand"),
+            parts,
+        )
+        self.assertEqual("70 s @ [10 s, 70 s] | 100 s", service.parameter_data(parts))
+
+        parts = service.parameter_parts("20 s")
+        self.assertFalse(parts.free)
+        self.assertEqual("20 s", service.parameter_data(parts))
+        # Freed without bounds: a mapping, which the validation asks to complete
+        self.assertEqual({"value": "20 s"}, service.parameter_data(parts.with_(free=True)))
+        self.assertEqual(
+            "20 s @ [0 s, 30 s]",
+            service.parameter_data(parts.with_(free=True, upper="30 s", lower="0 s")),
+        )
+
+        mapping = {"value": "100 s", "bounds": ["0 s", "200 s"], "scale": "100 s"}
+        parts = service.parameter_parts(mapping)
+        self.assertEqual("mapping", parts.form)
+        self.assertEqual(mapping, service.parameter_data(parts))
+        # A fixed mapping keeps its bounds, for when it is freed again
+        fixed = service.parameter_data(parts.with_(free=False, value="50 s"))
+        self.assertEqual(dict(mapping, value="50 s", free=False), fixed)
+        document = example("ascent")
+        document["flight_phases"][3]["config"]["stop_condition"]["config"]["dt"] = fixed
+        self.assertEqual([], service.validate(document))
+
+        self.assertEqual("", service.parameter_parts(None).value)
+
+
+class OutputCaptureTest(unittest.TestCase):
+    """The output of the jobs."""
+
+    def test_large_output_holding_the_gil(self):
+        """Much output written while the GIL is held does not block the writer."""
+        context = multiprocessing.get_context("spawn")
+        queue = context.Queue()
+        process = context.Process(target=_write_holding_the_gil, args=(queue, 10000))
+        process.start()
+        try:
+            self.assertEqual(10000, queue.get(timeout=60.0))
+        finally:
+            process.join(timeout=5.0)
+            if process.is_alive():
+                process.kill()
+
+
+class JobsTest(unittest.TestCase):
+    """Jobs in worker processes."""
+
+    def setUp(self):
+        """Creates a job manager."""
+        self.jobs = service.JobManager()
+
+    def tearDown(self):
+        """Stops the jobs still running."""
+        self.jobs.shutdown()
+
+    def wait(self, job, timeout=300.0, until=None):
+        """Collects the events of a job until it ends, or until a condition holds."""
+        start = time.time()
+        while job.running and time.time() - start < timeout:
+            self.jobs.poll()
+            if until is not None and until(job):
+                return
+            time.sleep(0.05)
+
+    def test_evaluate(self):
+        """A propagation gives the sampled trajectory and the free parameters."""
+        job = self.jobs.submit("evaluate", example("ascent"), service.RunSettings(steps=50))
+        self.assertIn(job, self.jobs.running)
+        self.wait(job)
+        self.assertEqual(JobStatus.DONE, job.status, job.error)
+        trajectory = job.result["trajectory"]
+        self.assertEqual(51, len(trajectory["time"]))
+        self.assertEqual("ascent", trajectory["kind"])
+        self.assertEqual(
+            ["vertical", "pitchover", "turn1", "coast1", "turn2", "coast2"],
+            [p["name"] for p in trajectory["phases"]],
+        )
+        self.assertEqual(51, len(trajectory["quantities"]["altitude"]["values"]))
+        self.assertEqual(3, len(trajectory["position"]["inertial"]))
+        self.assertTrue(job.result["has_target"])
+        self.assertEqual(8, len(job.result["parameters"]))
+        self.assertTrue(any("Propagated" in line for line in job.log))
+
+    def test_universe_file(self):
+        """A run reads its universe from a file when the settings name one."""
+        from pathlib import Path
+
+        from midas.design.adonis.cli import default_universe_config
+
+        with tempfile.TemporaryDirectory() as folder:
+            universe = Path(folder) / "universe.yml"
+            universe.write_text(service.dump_yaml(default_universe_config("Mars")))
+            job = self.jobs.submit(
+                "evaluate", example("mars_entry"), service.RunSettings(universe=str(universe))
+            )
+            self.wait(job)
+        self.assertEqual(JobStatus.DONE, job.status, job.error)
+        self.assertIn(f"Read universe {universe}", job.log)
+        self.assertEqual("MarsIAU2015", job.result["trajectory"]["body"]["axes"])
+
+        job = self.jobs.submit(
+            "evaluate", example("mars_entry"), service.RunSettings(universe="/no/such/file.yml")
+        )
+        self.wait(job)
+        self.assertEqual(JobStatus.FAILED, job.status)
+
+    def test_optimise(self):
+        """An optimisation reports its progress and gives the optimised document."""
+        document = example("mars_landing")
+        job = self.jobs.submit("optimise", document, service.RunSettings(steps=50))
+        self.wait(job)
+        self.assertEqual(JobStatus.DONE, job.status, job.error)
+        result = job.result
+        self.assertTrue(result["summary"]["feasible"])
+        self.assertTrue(job.progress)
+        self.assertEqual(
+            {"evaluation", "time", "objective", "constraints", "parameters", "refused"},
+            set(job.progress[0]),
+        )
+        self.assertEqual({"initial", "final", "summary", "parameters", "document"}, set(result))
+        self.assertEqual([], service.validate(result["document"]))
+        self.assertNotEqual(
+            document["initial"]["config"]["b_angle"],
+            result["document"]["initial"]["config"]["b_angle"],
+        )
+        # Without a target there is nothing to optimise
+        job = self.jobs.submit("optimise", example("mars_entry"), service.RunSettings(steps=50))
+        self.wait(job)
+        self.assertEqual(JobStatus.FAILED, job.status)
+        self.assertIn("no target", job.error["message"])
+
+    def test_failure_and_cancel(self):
+        """A failed job reports its error, a cancelled one stops."""
+        document = copy.deepcopy(example("ascent"))
+        document["flight_phases"][0]["config"]["active_stages"] = ["nope"]
+        job = self.jobs.submit("evaluate", document, service.RunSettings())
+        self.wait(job)
+        self.assertEqual(JobStatus.FAILED, job.status)
+        self.assertEqual("ValidationError", job.error["type"])
+        self.assertIn("Unknown stage 'nope'", job.error["details"])
+
+        job = self.jobs.submit("optimise", example("ascent"), service.RunSettings())
+        self.wait(job, until=lambda j: bool(j.progress))
+        self.assertTrue(job.running)
+        self.jobs.cancel(job)
+        self.assertEqual(JobStatus.CANCELLED, job.status)
+        self.assertFalse(self.jobs.running)
+
+    def test_export(self):
+        """An export writes the GODOT files and the plots to the output directory."""
+        job = self.jobs.submit("export", example("mars_entry"), service.RunSettings())
+        self.wait(job)
+        self.assertEqual(JobStatus.FAILED, job.status)
+        self.assertIn("output directory", job.error["message"])
+        with tempfile.TemporaryDirectory() as folder:
+            job = self.jobs.submit(
+                "export", example("mars_entry"), service.RunSettings(output_dir=folder)
+            )
+            self.wait(job)
+            self.assertEqual(JobStatus.DONE, job.status, job.error)
+            files = job.result["files"]
+            self.assertTrue(any(f.endswith("altitude.png") for f in files))
+            self.assertTrue(any(f.endswith("tra.yml") for f in files))
+
+
+if __name__ == "__main__":
+    unittest.main()

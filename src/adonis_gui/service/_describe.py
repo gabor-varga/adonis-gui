@@ -24,6 +24,7 @@ import annotated_types
 from midas.design.adonis.config import (
     ConfigModel,
     Dimension,
+    EpochParameterConfig,
     ParameterConfig,
     PolymorphicConfig,
     Reference,
@@ -97,6 +98,11 @@ class DimensionSpec:
     def of(cls, dimension: Dimension) -> "DimensionSpec":
         """Returns the description of a dimension of the configuration layer."""
         return cls(dimension.label, dimension.reference_unit, dimension.example)
+
+    @property
+    def is_epoch(self) -> bool:
+        """True for the epoch of an epoch parameter, whose bounds and scale are times."""
+        return self == _EPOCH
 
     def check(self, value: Any) -> Optional[str]:
         """Returns why a value does not have this dimension, None if it has it."""
@@ -194,6 +200,10 @@ def _metadata(annotation) -> Tuple[Any, List[Any]]:
     return annotation, []
 
 
+# The value of an epoch parameter (EpochParameterConfig), whose bounds and scale are times
+_EPOCH = DimensionSpec("epoch", "", "2030-01-01T00:00:00 TDB")
+
+
 def _dimension(metadata: List[Any]) -> Optional[DimensionSpec]:
     """Returns the dimension checked by an ``AfterValidator`` of a quantity or a parameter."""
     for item in metadata:
@@ -243,6 +253,8 @@ def _spec(name: str, annotation, metadata: List[Any], required: bool, default: A
     if inspect.isclass(annotation):
         if issubclass(annotation, ParameterConfig):
             return FieldSpec(kind=FieldKind.PARAMETER, dimension=_dimension(metadata), **common)
+        if issubclass(annotation, EpochParameterConfig):
+            return FieldSpec(kind=FieldKind.PARAMETER, dimension=_EPOCH, **common)
         if issubclass(annotation, PolymorphicConfig):
             return FieldSpec(kind=FieldKind.FAMILY, model=annotation, **common)
         if issubclass(annotation, BaseModel):

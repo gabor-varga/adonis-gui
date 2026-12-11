@@ -25,7 +25,10 @@ pip install adonis-gui
 
 It needs Python 3.11 or later and `esa_midas` 1.9 or later (ADONIS with
 `PostProcessor.sample`, `Simulator.problem_parameters` and the progress of `Simulator.optimise`).
-midas brings GODOT and the solvers.
+midas brings GODOT and the solvers. LUNOPT is an optional one of midas (Python 3.12 or later):
+`pip install esa_midas[with_optional]`. Chosen in the optimiser section, it takes the Hessians
+by differences of the gradient (`constructor_arguments: {method: differences}`), with which
+it converges on ADONIS problems.
 
 ## Use
 

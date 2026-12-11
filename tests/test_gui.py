@@ -15,6 +15,7 @@ import numpy as np
 
 from adonis_gui import _figures as figures
 from adonis_gui import service
+from adonis_gui._form import with_algorithm
 from adonis_gui._session import Change, Session
 
 
@@ -301,6 +302,30 @@ class PageTest(unittest.TestCase):
                 self.assertEqual(1, gui.main([str(Path(folder) / "missing.yml"), "--no-browser"]))
         self.assertIn("adonis-gui", output.getvalue())
         self.assertIn("Cannot open", output.getvalue())
+
+
+class OptimiserSectionTest(unittest.TestCase):
+    """The solver of the optimiser section."""
+
+    def test_with_algorithm(self):
+        """LUNOPT gets the Hessians by differences, which another solver drops again."""
+        section = {"algorithm": "ipopt", "verbosity": 0}
+        lunopt = with_algorithm(section, "lunopt")
+        self.assertEqual(
+            {
+                "algorithm": "lunopt",
+                "verbosity": 0,
+                "constructor_arguments": {"method": "differences"},
+            },
+            lunopt,
+        )
+        self.assertEqual({"algorithm": "ipopt", "verbosity": 0}, section)
+        self.assertEqual(section, with_algorithm(lunopt, "ipopt"))
+
+        # Arguments of the user are kept
+        own = {"algorithm": "lunopt", "constructor_arguments": {"method": "exact"}}
+        self.assertEqual(own, with_algorithm(own, "lunopt"))
+        self.assertEqual({**own, "algorithm": "worhp"}, with_algorithm(own, "worhp"))
 
 
 if __name__ == "__main__":

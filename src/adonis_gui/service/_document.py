@@ -19,7 +19,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import midas.design.adonis
-from midas.design.adonis.config import ParameterConfig, SimulatorConfig, to_si
+from midas.design.adonis.config import (
+    EpochParameterConfig,
+    ParameterConfig,
+    SimulatorConfig,
+    to_si,
+)
 from pydantic import ValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.representer import SafeRepresenter
@@ -289,14 +294,24 @@ def _start_outside_bounds(data: Dict[str, Any], config: SimulatorConfig) -> List
     """
     issues = []
     for model_path, model in config.iter_children():
-        if not (isinstance(model, ParameterConfig) and model.is_free and model.bounds):
+        if isinstance(model, EpochParameterConfig) and model.is_free and model.bounds:
+            # The bounds of an epoch are times from it
+            lower, upper = model.bounds
+            if not to_si(lower) <= 0.0 <= to_si(upper):
+                message = f"The bounds [{lower}, {upper}] of the epoch do not contain it, the "
+                message += "times from it: an optimisation cannot start from it"
+            else:
+                continue
+        elif isinstance(model, ParameterConfig) and model.is_free and model.bounds:
+            lower, upper = model.bounds
+            if not to_si(lower) <= to_si(model.value) <= to_si(upper):
+                message = f"The value {model.value} is outside the bounds [{lower}, {upper}]: "
+                message += "an optimisation cannot start from it"
+            else:
+                continue
+        else:
             continue
-        lower, upper = model.bounds
-        if not to_si(lower) <= to_si(model.value) <= to_si(upper):
-            path = _document_path(data, _parse_model_path(model_path))
-            message = f"The value {model.value} is outside the bounds [{lower}, {upper}]: "
-            message += "an optimisation cannot start from it"
-            issues.append(Issue(path, message))
+        issues.append(Issue(_document_path(data, _parse_model_path(model_path)), message))
     return issues
 
 

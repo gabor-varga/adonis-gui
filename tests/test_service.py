@@ -6,6 +6,7 @@
 
 import copy
 import ctypes
+import importlib.util
 import multiprocessing
 import tempfile
 import time
@@ -92,6 +93,13 @@ class DescribeTest(unittest.TestCase):
 
         delta_time = service.lookup_type(spec(powered, "stop_condition").model, "DeltaTime")
         self.assertEqual(FieldKind.PARAMETER, spec(delta_time, "dt").kind)
+        self.assertFalse(spec(delta_time, "dt").dimension.is_epoch)
+
+        # The epoch of an arrival is a parameter with an epoch for its value
+        epoch = spec(config.ArrivalInterfacePointConfig, "epoch")
+        self.assertEqual(FieldKind.PARAMETER, epoch.kind)
+        self.assertTrue(epoch.dimension.is_epoch)
+        self.assertEqual("epoch", epoch.dimension.label)
 
     def test_help_and_defaults(self):
         """Help on a model and the data of new models and families."""
@@ -196,6 +204,24 @@ class DocumentTest(unittest.TestCase):
 
         service.set_at(data, law + ("initial_angle", "free"), False)
         service.set_at(data, law + ("turn_rate",), "0.7 deg/s")
+        self.assertEqual([], service.validate(data))
+
+        # The bounds of an epoch are times from it: they have to contain zero
+        data = example("mars_landing")
+        path = ("initial", "config", "epoch")
+        service.set_at(data, path, "2030-01-01T00:00:00 TDB @ [1 hour, 6 hour] | 600 s")
+        found = [(issue.path, issue.message) for issue in service.validate(data)]
+        self.assertEqual(
+            [
+                (
+                    path,
+                    "The bounds [1 hour, 6 hour] of the epoch do not contain it, the times from "
+                    "it: an optimisation cannot start from it",
+                )
+            ],
+            found,
+        )
+        service.set_at(data, path, "2030-01-01T00:00:00 TDB @ [-1 hour, 6 hour] | 600 s")
         self.assertEqual([], service.validate(data))
 
     def test_names(self):
@@ -351,11 +377,42 @@ class JobsTest(unittest.TestCase):
             document["initial"]["config"]["b_angle"],
             result["document"]["initial"]["config"]["b_angle"],
         )
+
+        # The epoch of the arrival is free: its progress is an epoch, and it moves with its bounds
+        epoch = next(p for p in result["parameters"] if p["name"] == "arrival_epoch")
+        self.assertEqual(["initial", "config", "epoch"], epoch["path"])
+        self.assertEqual("2030-01-01T00:00:00 TDB", epoch["initial"])
+        self.assertTrue(epoch["value"].startswith("2029-12-31T23:46:"))
+        self.assertEqual(2, len(epoch["bounds"]))
+        self.assertNotEqual("-6 hour", epoch["bounds"][0])
+        self.assertTrue(epoch["bounds"][0].endswith(" hour"))
+        progress = job.progress[0]["parameters"]["arrival_epoch"]
+        self.assertEqual("2030-01-01T00:00:00.000 TDB", progress)
+        self.assertTrue(job.progress[-1]["parameters"]["arrival_epoch"].startswith("2029-12-31"))
         # Without a target there is nothing to optimise
         job = self.jobs.submit("optimise", example("mars_entry"), service.RunSettings(steps=50))
         self.wait(job)
         self.assertEqual(JobStatus.FAILED, job.status)
         self.assertIn("no target", job.error["message"])
+
+    @unittest.skipUnless(importlib.util.find_spec("lunopt"), "lunopt is not installed")
+    def test_optimise_lunopt(self):
+        """LUNOPT optimises the landing as ipopt does, with the Hessians by differences."""
+        document = example("mars_landing")
+        document["optimiser"] = {
+            "algorithm": "lunopt",
+            "verbosity": 0,
+            "constructor_arguments": {"method": "differences"},
+        }
+        job = self.jobs.submit("optimise", document, service.RunSettings(steps=10))
+        self.wait(job)
+        self.assertEqual(JobStatus.DONE, job.status, job.error)
+        summary = job.result["summary"]
+        self.assertEqual("lunopt", summary["algorithm"])
+        self.assertTrue(summary["feasible"])
+        self.assertIsNone(summary["error"])
+        self.assertAlmostEqual(600.0, summary["objective"], places=6)
+        self.assertTrue(job.progress)
 
     def test_optimiser_error(self):
         """The error that stops the solver is in the summary, with the parameter it names."""

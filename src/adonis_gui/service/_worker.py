@@ -219,29 +219,51 @@ def _sample(simulator, settings: RunSettings) -> Dict[str, Any]:
     return PostProcessor(simulator, steps=settings.steps).sample()
 
 
-def _free_parameters(config, document: Dict[str, Any], simulator) -> List[Dict[str, Any]]:
+def _free_parameters(
+    config, document: Dict[str, Any], simulator, shifts: Optional[Dict[str, Any]] = None
+) -> List[Dict[str, Any]]:
     """Returns the free parameters with their paths in the document.
 
     Their names are those of the optimisation problem, which the progress of an optimisation uses.
+    An epoch moves by a time from it: its bounds are times from its current value. ``shifts``, if
+    given, receives the epoch where the problem's value of each epoch, in seconds, is zero.
     """
-    from midas.design.adonis.config import ParameterConfig
+    from midas.design.adonis.config import EpochParameterConfig, ParameterConfig
 
-    names = {id(param): name for name, param in simulator.problem_parameters.items()}
+    names = {}
+    for name, param in simulator.problem_parameters.items():
+        names[id(param)] = name
+        # The problem may pass an affine function of a user parameter, e.g. of an epoch's offset
+        source = getattr(param, "source", None)
+        if source is not None:
+            names.setdefault(id(source), name)
     out = []
     for model_path, model in config.iter_children():
-        if not (isinstance(model, ParameterConfig) and model.is_free):
+        epoch = isinstance(model, EpochParameterConfig)
+        if not ((epoch or isinstance(model, ParameterConfig)) and model.is_free):
             continue
+        runtime = model.runtime.offset if epoch else model.runtime
+        bounds = model.current_bounds() if epoch else model.bounds
         path = _document_path(document, _parse_model_path(model_path))
-        out.append(
-            {
-                "name": names.get(id(model.runtime), ""),
-                "path": list(path),
-                "label": readable_path(document, path),
-                "value": str(model.current_value()),
-                "bounds": [str(b) for b in model.bounds] if model.bounds else None,
-            }
-        )
+        entry = {
+            "name": names.get(id(runtime), ""),
+            "path": list(path),
+            "label": readable_path(document, path),
+            "value": str(model.current_value()),
+            "bounds": [str(b) for b in bounds] if bounds else None,
+        }
+        if epoch and entry["name"] and shifts is not None:
+            value = simulator.problem_parameters[entry["name"]].value.si
+            shifts[entry["name"]] = model.runtime.epoch - value
+        out.append(entry)
     return out
+
+
+def _parameter_text(value, shift=None) -> str:
+    """Returns the text of a value of the problem, as an epoch if it has the epoch's shift."""
+    if shift is None:
+        return str(value)
+    return (shift + value.si).calStr("TDB", 3)
 
 
 def evaluate(document: Dict[str, Any], settings: RunSettings, emit: Emit) -> Dict[str, Any]:
@@ -288,7 +310,8 @@ def optimise(document: Dict[str, Any], settings: RunSettings, emit: Emit) -> Dic
     if config.target is None:
         raise ValueError("The configuration has no target: there is nothing to optimise")
     simulator.compute(False)
-    parameters = _free_parameters(config, document, simulator)
+    shifts: Dict[str, Any] = {}
+    parameters = _free_parameters(config, document, simulator, shifts)
     if not parameters:
         raise ValueError("The configuration has no free parameters: there is nothing to optimise")
     initial = _sample(simulator, settings)
@@ -306,7 +329,10 @@ def optimise(document: Dict[str, Any], settings: RunSettings, emit: Emit) -> Dic
                 "time": time.time() - start,
                 "objective": float(report.objective),
                 "constraints": {name: float(value) for name, value in report.constraints.items()},
-                "parameters": {name: str(value) for name, value in report.parameters.items()},
+                "parameters": {
+                    name: _parameter_text(value, shifts.get(name))
+                    for name, value in report.parameters.items()
+                },
                 "refused": report.refused,
             },
         )

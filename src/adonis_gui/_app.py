@@ -199,8 +199,9 @@ class Page:
                 self._editor()
             with splitter.after:
                 self._results()
+        self._client = ui.context.client
         stop = self.session.listen(self._on_change)
-        ui.context.client.on_delete(stop)
+        self._client.on_delete(stop)
         ui.timer(0.25, self._tick)
         self._refresh_header()
         self._refresh_outline()
@@ -1023,6 +1024,12 @@ class Page:
     # ------------------------------------------------------------------------------------------
 
     def _on_change(self, change: str):
+        # The change may come from an element that it deletes, e.g. the button removing an item,
+        # or from another page of the session: work in the context of this page
+        with self._client.content:
+            self._react(change)
+
+    def _react(self, change: str):
         if change == Change.VALUE:
             self._value_changed = True
             self._yaml_invalid = False
@@ -1100,9 +1107,18 @@ class Page:
                 message = f"{run.label}: {label.lower()}"
                 if job.status == JobStatus.FAILED and job.error:
                     message += f" – {job.error.get('message', '')}"
+                done = job.status == JobStatus.DONE
+                summary = (job.result or {}).get("summary") if done else None
+                if summary is not None and not summary.get("feasible"):
+                    message += " – not feasible"
+                    if summary.get("error"):
+                        message += f", the solver reported an error: {summary['error']}"
+                    color = "warning"
                 ui.notify(
                     message,
-                    type={"positive": "positive", "negative": "negative"}.get(color, "info"),
+                    type={"positive": "positive", "negative": "negative", "warning": "warning"}.get(
+                        color, "info"
+                    ),
                 )
             self._refresh_results()
             return
@@ -1521,6 +1537,12 @@ class Page:
                     f"{summary.get('algorithm') or 'default solver'}, "
                     f"{summary.get('duration', 0.0):.1f} s"
                 ).classes("text-body2 text-grey-7")
+            if summary.get("error"):
+                with ui.row().classes("items-start gap-2 no-wrap"):
+                    ui.icon("error", color="negative", size="20px")
+                    ui.label(f"The solver reported an error: {summary['error']}").classes(
+                        "text-body2 text-negative"
+                    )
             rows = [("Objective", _format(summary.get("objective")))]
             rows += [
                 (f"Residual of {name}", f"{value:.3g}")
@@ -1624,6 +1646,8 @@ class Page:
                 ui.label(run.label).classes("text-subtitle1")
                 self._status_chip(job.status)
                 stats = ui.label().classes("text-body2 text-grey-7")
+            if job.status == JobStatus.DONE and job.result:
+                self._optimisation_summary(job.result["summary"])
             if not job.progress:
                 if job.running:
                     with ui.row().classes("items-center gap-2"):

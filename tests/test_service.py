@@ -179,6 +179,25 @@ class DocumentTest(unittest.TestCase):
             [p for p, _ in found],
         )
 
+    def test_start_outside_bounds(self):
+        """A free parameter whose value is outside its bounds is a problem, a fixed one is not."""
+        law = ("flight_phases", 2, "config", "steering_law", "config")
+        data = example("ascent")
+        service.set_at(data, law + ("initial_angle", "value"), "10 deg")
+        rate = "0.7 deg/s @ [-0.5 deg/s, 0.5 deg/s] | 0.1 deg/s"
+        service.set_at(data, law + ("turn_rate",), rate)
+        found = [(issue.path, issue.message) for issue in service.validate(data)]
+        self.assertEqual([law + ("initial_angle",), law + ("turn_rate",)], [p for p, _ in found])
+        self.assertEqual(
+            "The value 10 deg is outside the bounds [45 deg, 100 deg]: an optimisation cannot "
+            "start from it",
+            found[0][1],
+        )
+
+        service.set_at(data, law + ("initial_angle", "free"), False)
+        service.set_at(data, law + ("turn_rate",), "0.7 deg/s")
+        self.assertEqual([], service.validate(data))
+
     def test_names(self):
         """The names a document defines, which references name."""
         names = service.defined_names(example("mars_landing"))
@@ -320,6 +339,7 @@ class JobsTest(unittest.TestCase):
         self.assertEqual(JobStatus.DONE, job.status, job.error)
         result = job.result
         self.assertTrue(result["summary"]["feasible"])
+        self.assertIsNone(result["summary"]["error"])
         self.assertTrue(job.progress)
         self.assertEqual(
             {"evaluation", "time", "objective", "constraints", "parameters", "refused"},
@@ -336,6 +356,22 @@ class JobsTest(unittest.TestCase):
         self.wait(job)
         self.assertEqual(JobStatus.FAILED, job.status)
         self.assertIn("no target", job.error["message"])
+
+    def test_optimiser_error(self):
+        """The error that stops the solver is in the summary, with the parameter it names."""
+        document = example("ascent")
+        law = ("flight_phases", 2, "config", "steering_law", "config")
+        service.set_at(document, law + ("initial_angle", "value"), "10 deg")
+        job = self.jobs.submit("optimise", document, service.RunSettings(steps=10))
+        self.wait(job)
+        self.assertEqual(JobStatus.DONE, job.status, job.error)
+        summary = job.result["summary"]
+        self.assertFalse(summary["feasible"])
+        self.assertEqual(
+            "the value of the initial guess at index 2 (turn1 › steering law › initial angle) "
+            "is outside the problem's bounds",
+            summary["error"],
+        )
 
     def test_failure_and_cancel(self):
         """A failed job reports its error, a cancelled one stops."""

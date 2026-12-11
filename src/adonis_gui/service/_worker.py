@@ -14,6 +14,7 @@ went wrong (``"error"``). Results are plain data (the trajectories those of
 from __future__ import annotations
 
 import ctypes
+import logging
 import os
 import re
 import sys
@@ -274,9 +275,9 @@ def optimise(document: Dict[str, Any], settings: RunSettings, emit: Emit) -> Dic
     -------
     Dict[str, Any]
         ``initial`` and ``final``: the sampled trajectories before and after the optimisation,
-        ``summary``: feasibility, objective, constraint residuals and parameters,
-        ``parameters``: the free parameters before and after, ``document``: the document with
-        the optimised values.
+        ``summary``: feasibility, objective, constraint residuals, and the error the solver
+        reported (``error``, None without), ``parameters``: the free parameters before and
+        after, ``document``: the document with the optimised values.
 
     Raises
     ------
@@ -310,8 +311,10 @@ def optimise(document: Dict[str, Any], settings: RunSettings, emit: Emit) -> Dic
             },
         )
 
-    result = simulator.optimise(solver_config, progress=progress)
+    with _OptimiserErrors() as errors:
+        result = simulator.optimise(solver_config, progress=progress)
     emit("log", f"Optimised in {time.time() - start:.1f} s, feasible: {result.feasible}")
+    error = _optimiser_error(errors.messages, list(simulator.problem_parameters), parameters)
     simulator.compute(False)
     final_parameters = _free_parameters(config, document, simulator)
     for before, after in zip(parameters, final_parameters, strict=True):
@@ -325,10 +328,64 @@ def optimise(document: Dict[str, Any], settings: RunSettings, emit: Emit) -> Dic
             "constraints": {name: float(value) for name, value in result.constraints.items()},
             "algorithm": solver_config.algorithm if solver_config else None,
             "duration": time.time() - start,
+            "error": error,
         },
         "parameters": final_parameters,
         "document": config.to_dict(),
     }
+
+
+class _OptimiserErrors(logging.Handler):
+    """Collects the errors that midas logs during an optimisation.
+
+    midas catches an error of the solver, logs it and returns an infeasible result at the initial
+    guess, so the error is only known from the log.
+    """
+
+    def __init__(self):
+        super().__init__(logging.ERROR)
+        self.messages: List[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Keeps the message of the error, the one of its exception if it has one."""
+        error = record.exc_info[1] if record.exc_info else None
+        self.messages.append(str(error).strip() if error is not None else record.getMessage())
+
+    def __enter__(self) -> "_OptimiserErrors":
+        logging.getLogger("midas").addHandler(self)
+        return self
+
+    def __exit__(self, *exc) -> None:
+        logging.getLogger("midas").removeHandler(self)
+
+
+# pagmo's errors name the place in its source, the reason is on the line "what: ..."
+_PAGMO_WHAT = re.compile(r"^what:\s*(.+)$", re.MULTILINE)
+_PAGMO_INDEX = re.compile(r"\bat index (\d+)")
+
+
+def _optimiser_error(
+    messages: List[str], problem_names: List[str], parameters: List[Dict[str, Any]]
+) -> Optional[str]:
+    """Returns the reason the solver stopped with an error, None if it did not.
+
+    A parameter that the solver names by its index in the decision vector is named by its label.
+    """
+    if not messages:
+        return None
+    message = messages[-1]
+    what = _PAGMO_WHAT.search(message)
+    if what:
+        message = what.group(1).strip()
+    labels = {p["name"]: p["label"] for p in parameters}
+
+    def label(match: re.Match) -> str:
+        index = int(match.group(1))
+        if index < len(problem_names) and problem_names[index] in labels:
+            return f"{match.group(0)} ({labels[problem_names[index]]})"
+        return match.group(0)
+
+    return _PAGMO_INDEX.sub(label, message)
 
 
 def export(document: Dict[str, Any], settings: RunSettings, emit: Emit) -> Dict[str, Any]:

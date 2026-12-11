@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import midas.design.adonis
-from midas.design.adonis.config import SimulatorConfig
+from midas.design.adonis.config import ParameterConfig, SimulatorConfig, to_si
 from pydantic import ValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.representer import SafeRepresenter
@@ -268,15 +268,36 @@ def validate(data: Dict[str, Any]) -> List[Issue]:
     Returns
     -------
     List[:class:`Issue`]
-        The problems of the document at their paths, empty for a valid configuration.
+        The problems of the document at their paths, empty for a valid configuration. Besides
+        what midas refuses, the free parameters whose value is outside their bounds, which midas
+        propagates but cannot optimise.
     """
     try:
-        SimulatorConfig.from_dict(copy.deepcopy(data))
+        config = SimulatorConfig.from_dict(copy.deepcopy(data))
     except ValidationError as e:
         return _issues(data, e)
     except (ValueError, TypeError, KeyError) as e:
         return [Issue((), str(e))]
-    return []
+    return _start_outside_bounds(data, config)
+
+
+def _start_outside_bounds(data: Dict[str, Any], config: SimulatorConfig) -> List[Issue]:
+    """Returns the free parameters whose value is outside their bounds.
+
+    midas accepts them, but an optimisation cannot start from them: ipopt, for one, refuses an
+    initial guess outside the bounds.
+    """
+    issues = []
+    for model_path, model in config.iter_children():
+        if not (isinstance(model, ParameterConfig) and model.is_free and model.bounds):
+            continue
+        lower, upper = model.bounds
+        if not to_si(lower) <= to_si(model.value) <= to_si(upper):
+            path = _document_path(data, _parse_model_path(model_path))
+            message = f"The value {model.value} is outside the bounds [{lower}, {upper}]: "
+            message += "an optimisation cannot start from it"
+            issues.append(Issue(path, message))
+    return issues
 
 
 def defined_names(data: Dict[str, Any]) -> Dict[str, List[str]]:

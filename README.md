@@ -20,7 +20,7 @@ propagate and optimise its trajectory, and compare the results, all in the brows
 ## Install
 
 midas and GODOT are not on PyPI but in the package registry of midas, which needs a GitLab token
-with the scope `read_api`. This repository is private, so git also needs access to it.
+with the scope `read_api`.
 
 ```bash
 export midas_registry=https://__token__:$GITLAB_TOKEN@gitlab.esa.int/api/v4/projects/4709/packages/pypi/simple

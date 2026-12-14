@@ -27,7 +27,6 @@ from .service import (
 
 __all__ = [
     "Form",
-    "with_algorithm",
 ]
 
 _MISSING = object()
@@ -44,11 +43,8 @@ _SIMPLE = {
 
 _BODIES = ["Sun", "Mercury", "Venus", "Earth", "Moon", "Mars", "Jupiter", "Saturn"]
 
-_SOLVERS = ["ipopt", "worhp", "snopt", "nlopt", "optgra", "lunopt"]
-
-# A metis problem has no Hessians: LUNOPT converges with their differences, not with the
-# limited-memory BFGS updates its default method takes for such a problem
-_LUNOPT_ARGUMENTS = {"method": "differences"}
+# The solvers offered, the first one by default; any other solver of midas can be typed in
+_SOLVERS = ["lunopt", "worhp"]
 
 _OPTIMISER_FIELDS = ("algorithm", "verbosity", "con_tol", "max_restarts", "raise_evolve_exceptions")
 
@@ -779,7 +775,7 @@ class Form:
                     "Add an optimiser section",
                     icon="add",
                     on_click=lambda: self._set(
-                        path, {"algorithm": "ipopt", "verbosity": 0}, structure=True
+                        path, {"algorithm": _SOLVERS[0], "verbosity": 0}, structure=True
                     ),
                 ).props("flat dense no-caps")
                 return
@@ -797,7 +793,7 @@ class Form:
                 new_value_mode="add-unique",
                 with_input=True,
             ).props("dense outlined options-dense stack-label")
-            select.on_value_change(lambda e: self._set_algorithm(path, e.value))
+            select.on_value_change(lambda e: self._set(path + ("algorithm",), e.value))
             self._register(path, self._input_error(select))
             self._register(path + ("algorithm",), self._input_error(select))
             for name, label, kind in (
@@ -832,42 +828,6 @@ class Form:
             text="Remove the optimiser section",
             on_click=lambda: self._set(path, None, structure=True),
         ).props("flat dense no-caps color=grey-8")
-
-    def _set_algorithm(self, path: DocPath, algorithm: Optional[str]):
-        """Sets the solver, with LUNOPT's method for adonis problems by default."""
-        section = self.session.get(path) or {}
-        new = with_algorithm(section, algorithm)
-        if new.get("constructor_arguments") != section.get("constructor_arguments"):
-            self._set(path, new, structure=True)  # the solver options change too
-        else:
-            self._set(path + ("algorithm",), algorithm)
-
-
-def with_algorithm(section: Dict[str, Any], algorithm: Optional[str]) -> Dict[str, Any]:
-    """Returns an ``optimiser`` section with another solver.
-
-    LUNOPT gets the Hessians by differences of the gradient if the section has no constructor
-    arguments, and another solver loses them again.
-
-    Parameters
-    ----------
-    section : Dict[str, Any]
-        The ``optimiser`` section.
-    algorithm : str | None
-        The solver.
-
-    Returns
-    -------
-    Dict[str, Any]
-        A new section.
-    """
-    new = {**section, "algorithm": algorithm}
-    arguments = section.get("constructor_arguments")
-    if algorithm == "lunopt" and arguments is None:
-        new["constructor_arguments"] = dict(_LUNOPT_ARGUMENTS)
-    elif algorithm != "lunopt" and arguments == _LUNOPT_ARGUMENTS:
-        del new["constructor_arguments"]
-    return new
 
 
 # Placeholders of required text fields

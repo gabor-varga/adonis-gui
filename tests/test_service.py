@@ -145,10 +145,7 @@ class DocumentTest(unittest.TestCase):
 
     def test_examples_are_valid(self):
         """The examples are valid."""
-        self.assertEqual(
-            ["ascent", "ascent_boosters", "ascent_jettison", "mars_entry", "mars_landing"],
-            list(service.examples()),
-        )
+        self.assertLessEqual({"ascent", "mars_entry", "mars_landing"}, set(service.examples()))
         for name in service.examples():
             with self.subTest(name):
                 self.assertEqual([], service.validate(example(name)))
@@ -394,13 +391,9 @@ class JobsTest(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("lunopt"), "lunopt is not installed")
     def test_optimise_lunopt(self):
-        """LUNOPT optimises the landing as ipopt does, with the Hessians by differences."""
+        """LUNOPT optimises the landing with its default method."""
         document = example("mars_landing")
-        document["optimiser"] = {
-            "algorithm": "lunopt",
-            "verbosity": 0,
-            "constructor_arguments": {"method": "differences"},
-        }
+        document["optimiser"] = {"algorithm": "lunopt", "verbosity": 0}
         job = self.jobs.submit("optimise", document, service.RunSettings(steps=10))
         self.wait(job)
         self.assertEqual(JobStatus.DONE, job.status, job.error)

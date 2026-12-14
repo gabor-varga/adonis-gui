@@ -16,6 +16,7 @@ dependencies = [
     # ADONIS with PostProcessor.sample, Simulator.problem_parameters and Simulator.optimise(progress=)
     "esa_midas >= 1.9",
     "esa_godot >= 1.22",
+    "lunopt >= 0.24 ; python_version >= '3.12'",
     "nicegui >= 4.1",
     "plotly >= 6",
     "numpy >= 1.26",

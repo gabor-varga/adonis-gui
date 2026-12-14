@@ -57,9 +57,10 @@ _EXAMPLE_TITLES = {
 }
 
 # LUNOPT's arguments for the examples where its default method does not converge: the start of the
-# vacuum ascent is far from meeting the constraints, full BFGS updates get there
+# vacuum ascent is far from meeting the constraints. The Hessians by differences of the gradient get
+# there; full BFGS updates are faster but do so with LUNOPT 0.24 only, not with 0.25.
 _EXAMPLE_ARGUMENTS = {
-    "ascent": {"method": "quasi-newton", "quasi_newton_update": "bfgs"},
+    "ascent": {"method": "differences"},
 }
 
 

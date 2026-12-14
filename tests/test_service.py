@@ -160,13 +160,13 @@ class DocumentTest(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("lunopt"), "lunopt is not installed")
     def test_example_solver(self):
-        """The examples are optimised with LUNOPT, the vacuum ascent with full BFGS updates."""
+        """The examples are optimised with LUNOPT, the vacuum ascent by differences."""
         self.assertEqual(
             {"algorithm": "lunopt", "verbosity": 0},
             service.example_data("mars_landing")["optimiser"],
         )
         self.assertEqual(
-            {"method": "quasi-newton", "quasi_newton_update": "bfgs"},
+            {"method": "differences"},
             service.example_data("ascent")["optimiser"]["constructor_arguments"],
         )
         self.assertNotIn("optimiser", service.example_data("mars_entry"))

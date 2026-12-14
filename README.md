@@ -51,9 +51,8 @@ The optimiser section offers two solvers, and takes the name of any other solver
 - **LUNOPT**, the default, is installed with the GUI on Python 3.12 or later. Its default method
   takes limited-memory BFGS updates for ADONIS problems, which have no Hessians. Where it does not
   converge from an initial guess far from meeting the constraints (the vacuum ascent among the
-  examples is such a case), full BFGS updates may:
-  `constructor_arguments: {method: quasi-newton, quasi_newton_update: bfgs}` in the solver
-  options.
+  examples is such a case), the Hessians by differences of the gradient may, in more time:
+  `constructor_arguments: {method: differences}` in the solver options.
 - **WORHP**, as a backup or to cross-check a solution, needs its library and licence, and
   `pip install esa_midas[with_nonfree]`.
 

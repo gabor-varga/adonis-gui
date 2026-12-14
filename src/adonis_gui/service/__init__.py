@@ -58,6 +58,8 @@ Documents
    format_path
    defined_names
    examples
+   example_data
+   example_title
    parameter_parts
    parameter_data
 
@@ -93,6 +95,8 @@ from ._document import (
     defined_names,
     delete_at,
     dump_yaml,
+    example_data,
+    example_title,
     examples,
     format_path,
     get_at,
@@ -121,6 +125,8 @@ __all__ = [
     "defined_names",
     "delete_at",
     "dump_yaml",
+    "example_data",
+    "example_title",
     "examples",
     "format_path",
     "get_at",

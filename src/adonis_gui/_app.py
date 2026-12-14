@@ -33,6 +33,7 @@ from .service import (
     default_model_data,
     describe,
     dump_yaml,
+    example_title,
     examples,
     family_types,
     format_path,
@@ -226,7 +227,7 @@ class Page:
                     ui.separator()
                     for name in examples():
                         ui.menu_item(
-                            f"Example: {name}",
+                            f"Example: {example_title(name)}",
                             on_click=lambda n=name: self._guard(lambda: self.session.new(n)),
                         )
             ui.button("Open", icon="folder_open", on_click=self._open_dialog).props(

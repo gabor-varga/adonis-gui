@@ -23,7 +23,7 @@ from .service import (
     defined_names,
     delete_at,
     dump_yaml,
-    examples,
+    example_data,
     get_at,
     load_yaml,
     set_at,
@@ -169,7 +169,8 @@ class Session:
     def new(self, example: Optional[str] = None) -> None:
         """Starts a new document.
 
-        It is empty, or a copy of one of the :func:`~adonis_gui.service.examples`.
+        It is empty, or a copy of one of the :func:`~adonis_gui.service.examples`, with LUNOPT as
+        its solver.
         """
         if example is None:
             from midas.design.adonis.config import SimulatorConfig
@@ -178,8 +179,7 @@ class Session:
 
             self._load(default_model_data(SimulatorConfig), None, "untitled.yml", saved=False)
         else:
-            path = examples()[example]
-            self._load(load_yaml(path.read_text()), None, f"{example}.yml", saved=False)
+            self._load(example_data(example), None, f"{example}.yml", saved=False)
 
     def save(self, path=None) -> Path:
         """Saves the document, to its file or to ``path``.

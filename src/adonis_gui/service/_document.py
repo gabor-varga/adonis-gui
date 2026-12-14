@@ -10,6 +10,7 @@ document.
 from __future__ import annotations
 
 import copy
+import importlib.util
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +34,8 @@ __all__ = [
     "defined_names",
     "delete_at",
     "dump_yaml",
+    "example_data",
+    "example_title",
     "examples",
     "format_path",
     "get_at",
@@ -40,6 +43,24 @@ __all__ = [
     "set_at",
     "validate",
 ]
+
+
+# The titles of the examples, in the order in which they are offered. An example of midas that is
+# not listed here comes after them, with its file name.
+_EXAMPLE_TITLES = {
+    "ariane64_gto": "Ariane 64 to GTO",
+    "mars_landing": "Mars arrival, entry and descent",
+    "mars_entry": "Mars ballistic entry",
+    "ascent": "Vacuum ascent",
+    "ascent_boosters": "Vacuum ascent with a booster",
+    "ascent_jettison": "Two-stage ascent with a fairing",
+}
+
+# LUNOPT's arguments for the examples where its default method does not converge: the start of the
+# vacuum ascent is far from meeting the constraints, full BFGS updates get there
+_EXAMPLE_ARGUMENTS = {
+    "ascent": {"method": "quasi-newton", "quasi_newton_update": "bfgs"},
+}
 
 
 class _Representer(SafeRepresenter):
@@ -351,4 +372,25 @@ def examples() -> Dict[str, Path]:
     installed midas has none.
     """
     folder = Path(midas.design.adonis.__file__).resolve().parent / "tests" / "config"
-    return {path.stem: path for path in sorted(folder.glob("*.yml"))}
+    paths = {path.stem: path for path in sorted(folder.glob("*.yml"))}
+    names = [name for name in _EXAMPLE_TITLES if name in paths]
+    return {name: paths[name] for name in dict.fromkeys(names + list(paths))}
+
+
+def example_title(name: str) -> str:
+    """Returns the title of an example, e.g. ``"Vacuum ascent"``, by default its name."""
+    return _EXAMPLE_TITLES.get(name, name)
+
+
+def example_data(name: str) -> Dict[str, Any]:
+    """Returns the document of an example, with LUNOPT as its solver if that is installed.
+
+    The files of midas name ipopt, as midas also runs where LUNOPT is not available.
+    """
+    data = load_yaml(examples()[name].read_text())
+    optimiser = data.get("optimiser")
+    if optimiser and optimiser.get("algorithm") == "ipopt" and importlib.util.find_spec("lunopt"):
+        optimiser["algorithm"] = "lunopt"
+        if name in _EXAMPLE_ARGUMENTS:
+            optimiser["constructor_arguments"] = dict(_EXAMPLE_ARGUMENTS[name])
+    return data

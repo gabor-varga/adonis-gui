@@ -149,6 +149,27 @@ class DocumentTest(unittest.TestCase):
         for name in service.examples():
             with self.subTest(name):
                 self.assertEqual([], service.validate(example(name)))
+                self.assertEqual([], service.validate(service.example_data(name)))
+
+    def test_example_titles(self):
+        """The examples have titles, those of a newer midas at the end with their names."""
+        names = list(service.examples())
+        self.assertLess(names.index("mars_landing"), names.index("ascent"))
+        self.assertEqual("Vacuum ascent", service.example_title("ascent"))
+        self.assertEqual("new_case", service.example_title("new_case"))
+
+    @unittest.skipUnless(importlib.util.find_spec("lunopt"), "lunopt is not installed")
+    def test_example_solver(self):
+        """The examples are optimised with LUNOPT, the vacuum ascent with full BFGS updates."""
+        self.assertEqual(
+            {"algorithm": "lunopt", "verbosity": 0},
+            service.example_data("mars_landing")["optimiser"],
+        )
+        self.assertEqual(
+            {"method": "quasi-newton", "quasi_newton_update": "bfgs"},
+            service.example_data("ascent")["optimiser"]["constructor_arguments"],
+        )
+        self.assertNotIn("optimiser", service.example_data("mars_entry"))
 
     def test_issues(self):
         """The problems of a document are at the paths of their values."""
@@ -392,8 +413,7 @@ class JobsTest(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("lunopt"), "lunopt is not installed")
     def test_optimise_lunopt(self):
         """LUNOPT optimises the landing with its default method."""
-        document = example("mars_landing")
-        document["optimiser"] = {"algorithm": "lunopt", "verbosity": 0}
+        document = service.example_data("mars_landing")
         job = self.jobs.submit("optimise", document, service.RunSettings(steps=10))
         self.wait(job)
         self.assertEqual(JobStatus.DONE, job.status, job.error)

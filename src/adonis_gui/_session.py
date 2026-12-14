@@ -1,7 +1,4 @@
-# SPDX-License-Identifier: MPL-2.0
-# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
-# copy of the MPL was not distributed with this file, You can obtain one at
-# https://mozilla.org/MPL/2.0/.
+# SPDX-License-Identifier: MIT
 """The state of the editor: the document and its file, the history of changes, and the runs.
 
 The session knows nothing about the GUI framework. The GUI changes the document through it and

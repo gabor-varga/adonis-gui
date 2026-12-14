@@ -1,7 +1,4 @@
-# SPDX-License-Identifier: MPL-2.0
-# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
-# copy of the MPL was not distributed with this file, You can obtain one at
-# https://mozilla.org/MPL/2.0/.
+# SPDX-License-Identifier: MIT
 """The document an editor works on: the YAML data of a Simulator configuration.
 
 The document is the plain data of the YAML file (mappings, lists, strings and numbers), edited in

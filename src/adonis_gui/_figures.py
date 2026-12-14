@@ -1,7 +1,4 @@
-# SPDX-License-Identifier: MPL-2.0
-# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
-# copy of the MPL was not distributed with this file, You can obtain one at
-# https://mozilla.org/MPL/2.0/.
+# SPDX-License-Identifier: MIT
 """Plotly figures of sampled trajectories and of the progress of an optimisation.
 
 The functions take the plain data of :meth:`~midas.design.adonis.PostProcessor.sample` and

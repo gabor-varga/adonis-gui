@@ -1,7 +1,4 @@
-# SPDX-License-Identifier: MPL-2.0
-# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
-# copy of the MPL was not distributed with this file, You can obtain one at
-# https://mozilla.org/MPL/2.0/.
+# SPDX-License-Identifier: MIT
 """The jobs of an editor, run in a worker process.
 
 A job gets the document (the YAML data of a configuration) and the :class:`RunSettings`, and sends

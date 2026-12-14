@@ -98,4 +98,4 @@ archive as a GitHub release. A version such as `0.1.0a1` or `0.1.0rc1` becomes a
 
 ## Licence
 
-[Mozilla Public License 2.0](LICENSE).
+[MIT License](LICENSE).

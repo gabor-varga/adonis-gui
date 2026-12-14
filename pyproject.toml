@@ -1,6 +1,4 @@
-# SPDX-License-Identifier: MPL-2.0
-# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of
-# the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+# SPDX-License-Identifier: MIT
 [build-system]
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
@@ -10,7 +8,7 @@ name = "adonis-gui"
 version = "0.1.0.dev0"
 description = "A web GUI for ADONIS, the launch and entry trajectory simulator of midas: edit, propagate, optimise and plot"
 readme = "README.md"
-license = "MPL-2.0"
+license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Gabor Varga" }]
 requires-python = ">=3.11"

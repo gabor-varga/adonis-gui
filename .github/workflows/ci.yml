@@ -1,0 +1,39 @@
+name: ci
+
+# Lints and builds the package. The tests do not run here: they need midas and GODOT, whose
+# registry is not public. Run them locally before a release (see README).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:  # by release.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      - name: Lint
+        run: |
+          uvx ruff check .
+          uvx ruff format --check .
+      - name: Build
+        run: |
+          uv build
+          uvx twine check --strict dist/*
+      - name: Install the wheel and start it
+        # Without its dependencies: this finds a broken package, not a broken GUI
+        run: |
+          uv venv --python 3.12 /tmp/venv
+          uv pip install --python /tmp/venv/bin/python --no-deps dist/*.whl
+          /tmp/venv/bin/adonis-gui --help
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error

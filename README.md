@@ -1,7 +1,7 @@
 # adonis-gui
 
 A web GUI for ADONIS, the launch and entry trajectory simulator of
-[midas](https://pypi.org/project/esa-midas/) (`midas.design.adonis`). Edit a configuration,
+[midas](https://midas.io.esa.int/midas/) (`midas.design.adonis`). Edit a configuration,
 propagate and optimise its trajectory, and compare the results, all in the browser.
 
 ## What it does
@@ -19,9 +19,28 @@ propagate and optimise its trajectory, and compare the results, all in the brows
 
 ## Install
 
+midas and GODOT are not on PyPI but in the package registry of midas, which needs a GitLab token
+with the scope `read_api`. This repository is private, so git also needs access to it.
+
 ```bash
-pip install adonis-gui
+export midas_registry=https://__token__:$GITLAB_TOKEN@gitlab.esa.int/api/v4/projects/4709/packages/pypi/simple
 ```
+
+With uv, as a command in an environment of its own:
+
+```bash
+uv tool install --index $midas_registry "adonis-gui @ git+https://github.com/gabor-varga/adonis-gui@v0.1.0"
+```
+
+With pip, into the active environment:
+
+```bash
+pip install --extra-index-url $midas_registry "adonis-gui @ git+https://github.com/gabor-varga/adonis-gui@v0.1.0"
+```
+
+`@v0.1.0` is the release to install, see the
+[releases](https://github.com/gabor-varga/adonis-gui/releases). They also have the wheel, for an
+installation without git.
 
 It needs Python 3.11 or later and `esa_midas` 1.9 or later (ADONIS with
 `PostProcessor.sample`, `Simulator.problem_parameters` and the progress of `Simulator.optimise`).
@@ -59,6 +78,23 @@ The package has two layers:
 
 The package uses midas through its public API only, and GODOT directly where midas has no
 wrapper (the universe of a run).
+
+## Release
+
+1. Run `pytest` with the midas release that the package requires. GitHub only lints and builds,
+   since it cannot install midas.
+2. Set the version, commit and tag it:
+
+   ```bash
+   uv version --frozen 0.1.0
+   git commit -am "Release 0.1.0"
+   git tag v0.1.0
+   git push origin main v0.1.0
+   ```
+
+The tag starts the [release workflow](.github/workflows/release.yml): it checks that the tag is
+the version of `pyproject.toml`, builds the package and publishes the wheel and the source
+archive as a GitHub release. A version such as `0.1.0a1` or `0.1.0rc1` becomes a pre-release.
 
 ## Licence
 

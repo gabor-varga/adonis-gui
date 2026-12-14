@@ -5,7 +5,7 @@
 """The web GUI of ADONIS (:mod:`adonis_gui`).
 
 A local web application to edit the configurations of ADONIS, the launch and entry trajectory
-simulator of `midas <https://pypi.org/project/esa-midas/>`_ (:mod:`midas.design.adonis`),
+simulator of `midas <https://midas.io.esa.int/midas/>`_ (:mod:`midas.design.adonis`),
 propagate and optimise their trajectories, and look at the results. It runs on
 `NiceGUI <https://nicegui.io>`_.
 
